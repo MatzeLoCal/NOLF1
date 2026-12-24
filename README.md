@@ -25,24 +25,38 @@ layer written for macOS: no emulation, no Wine, no virtual machine.
 - Metal renderer (software renderer as fallback), widescreen resolutions,
   display-synced 60 fps
 - CoreAudio sound; the music through the port's own DirectMusic replacement
-  (DLS synth and style playback)
+  (DLS synth and style playback), and the Mac release's recorded music as it is
 - The game's menus, missions, saves and quick save/load, custom key bindings
-- A SwiftUI launcher (`NOLF1.app`) that finds the game data and starts the
-  game
+- A SwiftUI launcher (`NOLF1.app`) that finds the game data, or imports it from
+  the game discs, and starts the game
 
 ## Requirements
 
 - A Mac with Apple Silicon and Xcode, to build
 - **Your own copy of No One Lives Forever, Game of the Year Edition** — the
-  installed game folder or the copied game discs. The game data is not part
-  of this project.
+  installed game folder, the two Windows discs, or the Mac disc (or images of
+  them). The game data is not part of this project.
 
 ## Building and playing
 
 Open `NOLF1.xcodeproj` and build the `NOLF1 Launcher` scheme (it builds and
 embeds `nolf1`, the engine and client, and `libnolfobject.dylib`, the game's
-object DLL). Run `NOLF1.app`, press **Choose…**, point it at your game folder,
-and press **Play**.
+object DLL). Run `NOLF1.app`, tell it where the game is, and press **Play**:
+
+- **Choose…** uses an installed game folder (or a folder with both copied
+  Windows discs) where it is.
+- **Import disc…** copies the game off its discs, which are not needed
+  afterwards. It takes a disc in the drive, a folder, or a disc image, and
+  recognises the game by its files. The Windows edition is two discs: choose
+  both at once, or one after the other.
+
+Any image macOS can open will do; ISO is the safe choice, and formats such as
+DAA have to be converted first. The Mac disc is an exception: macOS no longer
+reads its file system, so the disc itself does not show up, but the importer
+reads an *image* of it, and unpacks the game from the installer on it.
+
+An import takes 1 to 1.1 GB in `~/Library/Application Support/NOLF1/Game Data`.
+On the command line: `NOLF1.app/Contents/MacOS/NOLF1 --import <folder> <disc or image>...`
 
 Settings are kept in `~/Library/Application Support/NOLF1`, logs in
 `~/Library/Logs/NOLF1`.

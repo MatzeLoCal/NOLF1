@@ -38,6 +38,8 @@ enum Paths {
     }
     static var profile: URL { support.appendingPathComponent("Profile", isDirectory: true) }
     static var backups: URL { support.appendingPathComponent("Profile Backups", isDirectory: true) }
+    /// The game as imported from its discs (DiscImport.swift).
+    static var gameData: URL { support.appendingPathComponent("Game Data", isDirectory: true) }
     static var startupList: URL { support.appendingPathComponent("StartupList", isDirectory: true) }
     static var logs: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 namespace
 {
@@ -27,6 +28,27 @@ namespace
     enum { kShapeLinear = 0, kShapeInstant = 1, kShapeExp = 2, kShapeLog = 3, kShapeSine = 4 };
     // A disabled variation carries only DMUS_VARIATIONF_DMUS_MODE.
     const uint32_t kVarFunctionMask = 0x1FFFFFFFu;
+
+    // ---- the Mac release's recordings ---------------------------------- //
+    // Every MP3 starts with its encoder's delay. Measured over all 419 (first
+    // sound, and against the Windows segments played by this synth): the music
+    // begins 700 samples in, at 22050 Hz. Cut just before that.
+    const double kClipLead = 680.0 / 22050.0;
+    // How long a recording may ring on after its segment, and how fast one is
+    // faded when a new primary cuts it. Two recordings run for seconds past
+    // their segment (SevenBC9to12, SlowIntro) and must not play over the next.
+    const double kClipRing = 1.0, kClipRingFade = 0.25, kClipCutFade = 0.1;
+    // Frames to ramp a recording over at a pause.
+    const float  kClipPauseFrames = 512.0f;
+
+    // Two mistakes on the Mac disc, found against the Windows data:
+    // AmbVibes1-5 say 4 beats, where the originals and their own recordings
+    // have 16; and MedDrum6NV names a file that is really MedDrumNV6.mp3.
+    void FixMacSegment(const std::string& sLowerName, LTDMSegment& g)
+    {
+        if (!strncmp(sLowerName.c_str(), "ambvibes", 8) && g.m_nLength == 4 * kLTDMPPQ) g.m_nLength = 16 * kLTDMPPQ;
+        if (!strcasecmp(g.m_sClip.c_str(), "meddrum6nv.mp3")) g.m_sClip = "MedDrumNV6.mp3";
+    }
 
     std::string Lower(const std::string& s)
     {
@@ -89,8 +111,8 @@ float CLTDMPerformance::DBToGain(float fDB)
 
 CLTDMPerformance::CLTDMPerformance(unsigned int nRate)
     : m_Synth(nRate), m_nRate(nRate ? nRate : 44100), m_pfnRead(0), m_pReadUser(0),
-      m_pfnNotify(0), m_pNotifyUser(0), m_nSeq(0), m_nNextId(1), m_fTick(0.0),
-      m_fTempo(120.0), m_bPaused(false), m_fGain(1.0f), m_fTargetGain(1.0f),
+      m_pfnOpenClip(0), m_pfnNotify(0), m_pNotifyUser(0), m_nSeq(0), m_nNextId(1), m_fTick(0.0),
+      m_fTempo(120.0), m_bPaused(false), m_fClipGain(1.0f), m_fGain(1.0f), m_fTargetGain(1.0f),
       m_nRand(0x4C544D55u)
 {
     memset(&m_Stats, 0, sizeof(m_Stats));
@@ -109,6 +131,7 @@ void CLTDMPerformance::Reset()
     m_Synth.ResetChannels();
     m_Events.clear();
     m_States.clear();
+    m_Clips.clear();
     m_Sounding.clear();
     m_Transpose.clear();
     m_ChannelInst.clear();
@@ -158,7 +181,20 @@ const LTDMSegment* CLTDMPerformance::GetSegment(const char* pFile)
     if (ReadFile(pFile, b) && !b.empty())
     {
         p = new LTDMSegment;
-        if (!p->Load(&b[0], b.size())) { delete p; p = 0; }
+        if (!p->Load(&b[0], b.size()))
+        {
+            // The Mac release's: a stub and a recording.
+            std::vector<unsigned char> mp3;
+            bool bOk = p->LoadStub(&b[0], b.size());
+            if (bOk)
+            {
+                FixMacSegment(k, *p);
+                bOk = ReadFile(p->m_sClip, mp3) && !mp3.empty();
+                if (!bOk) fprintf(stderr, "[LTDM] recording not found: %s (for %s)\n", p->m_sClip.c_str(), pFile);
+            }
+            if (bOk) p->m_pClip = std::make_shared<const std::vector<unsigned char> >(std::move(mp3));
+            else { delete p; p = 0; }
+        }
     }
     m_Segments[k] = p;      // a miss is remembered too
     if (!p) { fprintf(stderr, "[LTDM] segment not loaded: %s\n", pFile); return 0; }
@@ -458,7 +494,7 @@ bool CLTDMPerformance::MuteAt(const LTDMSegment* pSeg, int nSegTime, uint32_t& n
 
 void CLTDMPerformance::Push(Event e)
 {
-    static const int kOrder[] = { 0, 1, 2, 3, 3, 4, 5, 6 };
+    static const int kOrder[] = { 0, 1, 2, 3, 3, 4, 5, 6, 4, 2 };
     e.m_nOrder = kOrder[e.m_eKind];
     e.m_nSeq = m_nSeq++;
     m_Events.push_back(e);
@@ -761,6 +797,12 @@ void CLTDMPerformance::Generate(const State& s)
             }
         }
         // Every style track, each in its own group.
+        if (!k && g.m_pClip)
+        {
+            e.m_eKind = Event::kClipStart;
+            e.m_fTick = s.m_fStart;
+            Push(e);
+        }
         std::vector<uint32_t> groups;
         for (size_t i = 0; i < g.m_Styles.size(); ++i)
             if (std::find(groups.begin(), groups.end(), g.m_Styles[i].m_nGroup) == groups.end())
@@ -840,6 +882,15 @@ void CLTDMPerformance::CutState(unsigned int nId, double fTick, bool bRelease)
         if (m_States[i].m_nId == nId)
         {
             State& s = m_States[i];
+            if (s.m_pSeg && s.m_pSeg->m_pClip)
+            {
+                Event e;
+                memset(&e, 0, sizeof(e));
+                e.m_fTick = fTick;
+                e.m_eKind = Event::kClipStop;
+                e.m_nTag = nId;
+                Push(e);
+            }
             if (s.m_fEnd > fTick) s.m_fEnd = fTick;
             if (s.m_fStart > s.m_fEnd) s.m_fStart = s.m_fEnd;
         }
@@ -1068,9 +1119,87 @@ void CLTDMPerformance::Dispatch(const Event& e)
         case Event::kStopTag:
             m_Synth.ReleaseTag(e.m_nTag);
             break;
+        case Event::kClipStart:
+            StartClip(e.m_nTag);
+            break;
+        case Event::kClipStop:
+            LimitClip(e.m_nTag, kClipCutFade, kClipCutFade);
+            break;
         default:
             break;
     }
+}
+
+// ---- recordings -------------------------------------------------------------- //
+
+void CLTDMPerformance::StartClip(unsigned int nTag)
+{
+    const LTDMSegment* g = 0;
+    for (size_t i = 0; i < m_States.size(); ++i) if (m_States[i].m_nId == nTag) g = m_States[i].m_pSeg;
+    if (!g || !g->m_pClip || !m_pfnOpenClip) return;
+    Clip c;
+    c.m_nTag = nTag;
+    c.m_pStream.reset(m_pfnOpenClip(g->m_pClip, m_nRate));
+    c.m_nLeft = -1;
+    c.m_nFade = 0;
+    if (!c.m_pStream)
+    {
+        if (!m_Stats.m_nClipsFailed++) fprintf(stderr, "[LTDM] recording would not decode: %s\n", g->m_sClip.c_str());
+        return;
+    }
+    ++m_Stats.m_nClips;
+    unsigned int nSkip = (unsigned int)(kClipLead * m_nRate + 0.5);
+    m_ClipBuf.resize(512 * 2);
+    while (nSkip)
+    {
+        const unsigned int n = std::min(nSkip, 512u);
+        if (c.m_pStream->Read(&m_ClipBuf[0], n) < n) return;    // nothing but delay: a silent one
+        nSkip -= n;
+    }
+    m_Clips.push_back(c);
+}
+
+// Silent after fSeconds, the last fFade of them fading -- never later than an
+// earlier limit said.
+void CLTDMPerformance::LimitClip(unsigned int nTag, double fSeconds, double fFade)
+{
+    const int n = (int)(fSeconds * m_nRate);
+    for (size_t i = 0; i < m_Clips.size(); ++i)
+        if (m_Clips[i].m_nTag == nTag && (m_Clips[i].m_nLeft < 0 || m_Clips[i].m_nLeft > n))
+        {
+            m_Clips[i].m_nLeft = n;
+            m_Clips[i].m_nFade = std::max(1, (int)(fFade * m_nRate));
+        }
+}
+
+void CLTDMPerformance::RenderClips(float* pLR, unsigned int nFrames)
+{
+    if (m_Clips.empty()) { m_fClipGain = m_bPaused ? 0.0f : 1.0f; return; }
+    if (m_ClipBuf.size() < (size_t)nFrames * 2) m_ClipBuf.resize((size_t)nFrames * 2);
+    const float d = (m_bPaused ? -1.0f : 1.0f) / kClipPauseFrames;
+    for (size_t i = 0; i < m_Clips.size(); )
+    {
+        Clip& c = m_Clips[i];
+        unsigned int nWant = nFrames;
+        if (c.m_nLeft >= 0 && (unsigned int)c.m_nLeft < nWant) nWant = (unsigned int)c.m_nLeft;
+        const unsigned int nGot = nWant ? c.m_pStream->Read(&m_ClipBuf[0], nWant) : 0;
+        float fPause = m_fClipGain;
+        for (unsigned int f = 0; f < nGot; ++f)
+        {
+            fPause = std::max(0.0f, std::min(1.0f, fPause + d));
+            float g = fPause;
+            if (c.m_nLeft >= 0)
+            {
+                if (c.m_nLeft < c.m_nFade) g *= (float)c.m_nLeft / c.m_nFade;
+                --c.m_nLeft;
+            }
+            pLR[f * 2]     += m_ClipBuf[f * 2] * g;
+            pLR[f * 2 + 1] += m_ClipBuf[f * 2 + 1] * g;
+        }
+        if (nGot < nWant || c.m_nLeft == 0) m_Clips.erase(m_Clips.begin() + i);
+        else ++i;
+    }
+    m_fClipGain = std::max(0.0f, std::min(1.0f, m_fClipGain + d * nFrames));
 }
 
 void CLTDMPerformance::Render(float* pLR, unsigned int nFrames)
@@ -1083,7 +1212,14 @@ void CLTDMPerformance::Render(float* pLR, unsigned int nFrames)
     float* pMix = &s_Mix[0];
     memset(pMix, 0, sizeof(float) * nFrames * 2);
 
-    if (m_bPaused) m_Synth.Render(pMix, nFrames);      // release tails only
+    if (m_bPaused)
+    {
+        m_Synth.Render(pMix, nFrames);      // release tails only
+        // A recording has no release: it ramps down, then waits where it is.
+        const unsigned int n = (unsigned int)(m_fClipGain * kClipPauseFrames);
+        if (n) RenderClips(pMix, std::min(n, nFrames));
+        else m_fClipGain = 0.0f;
+    }
     else
     {
         unsigned int nPos = 0;
@@ -1115,6 +1251,7 @@ void CLTDMPerformance::Render(float* pLR, unsigned int nFrames)
                 if (m_fTick >= s.m_fEnd)
                 {
                     notes.push_back(std::make_pair(kNotifyEnd, s.m_nId));
+                    LimitClip(s.m_nId, kClipRing, kClipRingFade);
                     m_States.erase(m_States.begin() + i);
                     continue;
                 }
@@ -1132,6 +1269,7 @@ void CLTDMPerformance::Render(float* pLR, unsigned int nFrames)
                 if (f < (double)nStep) nStep = f < 1.0 ? 1u : (unsigned int)f;
             }
             m_Synth.Render(pMix + (size_t)nPos * 2, nStep);
+            RenderClips(pMix + (size_t)nPos * 2, nStep);
             m_fTick += nStep * fTPF;
             nPos += nStep;
         }

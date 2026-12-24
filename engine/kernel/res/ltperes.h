@@ -43,6 +43,14 @@
 //   every smart quote (U+2018..U+201D live in CP1252's 0x80-0x9F range, which
 //   Latin-1 leaves as control codes).
 //
+// THE MAC RELEASE'S CRES.DLL
+//
+//   Same name, but a PowerPC code fragment (PEF, "Joy!peffpwpc") with no
+//   resources: it exports LoadString(id, buffer, size), a binary search over a
+//   sorted { int32 id; char* text } table in its data section. The table is
+//   read, no code is run. 6016 strings, already CP1252 (the engine tests' byte
+//   checks pass on it), and every IDS_* the game code uses is there.
+//
 // ----------------------------------------------------------------------- //
 
 #ifndef __LT_PERES_H__
@@ -58,8 +66,9 @@ public:
 
     CLTPEStringTable();
 
-    // Parses a whole PE image held in memory. Returns false and stays empty on
-    // anything that is not a readable PE32/PE32+ with a resource section.
+    // Parses a whole PE image held in memory, or the Mac release's PEF. Returns
+    // false and stays empty on anything that is not a readable PE32/PE32+ with
+    // a resource section or a PEF with a string table.
     bool                Load(const void* pData, unsigned int nSize);
 
     void                Clear();
@@ -82,6 +91,7 @@ public:
 
 private:
 
+    bool                LoadPEF(const unsigned char* p, unsigned int nSize);
     bool                ParseBlock(const unsigned char* p, unsigned int nSize,
                                    unsigned int nBlockId);
 

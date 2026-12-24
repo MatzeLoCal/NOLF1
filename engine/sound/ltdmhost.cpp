@@ -113,6 +113,7 @@ ILTDirectMusicMgr* LTDM_HostSetup()
         CLTDMMusicMgr* m = LTDM_GetMusicMgr();
         LTDM_SetDefaultReader(&ReadGameFile);
         m->Performance().SetGMPath(kGMPath);
+        m->Performance().SetClipOpener(&LTAudio_OpenClip);
         // The synth runs at unity: a full-velocity, full-volume note on a
         // full-scale sample comes out at the sample's level less the pan law,
         // then the game's music volume (GUID_PerfMasterVolume). LT_DMGAIN=<dB>

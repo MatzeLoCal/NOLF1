@@ -91,7 +91,7 @@ bool CLTStringMgr::LoadResourceDll(CLTFileMgr* pFileMgr, const char* pDllName)
 
     if (!m_Table.Load(&buf[0], (unsigned int)nLen))
     {
-        fprintf(stderr, "[LTSTR] ⚠️  %s is not a PE image with a string table\n", pDllName);
+        fprintf(stderr, "[LTSTR] ⚠️  %s is not a PE image (or a Mac PEF) with a string table\n", pDllName);
         return false;
     }
 
