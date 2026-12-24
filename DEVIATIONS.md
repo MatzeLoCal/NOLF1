@@ -5,7 +5,7 @@ DLL from the NOLF 1 v1.003 mod SDK) and runs it on a **new engine** behind
 LithTech 2's own interface. The goal is to stay as close to the original as
 possible. This file lists every place where it does not, in two parts:
 
-1. **Behaviour differences** (E-001 to E-017): where the game looks or plays
+1. **Behaviour differences** (E-001 to E-018): where the game looks or plays
    differently from the Windows version. Most of them are in the engine. Only
    three change the game's own source code (E-002, E-013, E-014). Where it
    makes sense, an environment variable switches back to the original behaviour.
@@ -20,6 +20,18 @@ changes, so `grep -rn 'PORT-BEHAVIOUR' NOLF/` finds exactly those.
 ---
 
 ## Part 1 — Behaviour differences
+
+### E-018 — the Mac release's data: recorded music, no motifs
+The Mac release has no DirectMusic data. Each music segment is a recording (MP3)
+with its length and tempo in a small text file. The port plays those recordings
+as they are, under the same intensities and transitions as the Windows music.
+What the Mac disc does not have stays silent: the *motifs*, short phrases some
+levels play over the music. Two mistakes in the Mac files are corrected while
+loading (`AmbVibes1`-`5` state 4 beats for 16; `MedDrum6NV` names a file that is
+called `MedDrumNV6`), and the length of a measure, which the files do not give,
+is worked out from the segment's length. The music volume setting is read on the
+Mac release's own scale (a slider position, not decibels). Nothing changes with the Windows data.
+Engine only.
 
 ### E-017 — tinted text has soft edges
 Windows tinted every font glyph by filling each pixel that was not exactly the

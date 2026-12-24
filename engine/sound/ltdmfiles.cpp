@@ -11,7 +11,9 @@
 
 #include "ltdmfiles.h"
 
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 namespace
 {
@@ -410,5 +412,67 @@ bool LTDMSegment::Load(const unsigned char* p, size_t n)
             }
         }
     }
+    return true;
+}
+
+// ---- the Mac release's segments --------------------------------------------- //
+
+bool LTDMSegment::LoadStub(const unsigned char* p, size_t n)
+{
+    if (!p || n < 8 || n > 4096) return false;
+    std::vector<std::string> lines;
+    std::string cur;
+    for (size_t i = 0; i <= n; ++i)
+    {
+        const char c = i < n ? (char)p[i] : '\n';
+        if (c == '\n' || c == '\r')
+        {
+            while (!cur.empty() && (cur[cur.size() - 1] == ' ' || cur[cur.size() - 1] == '\t')) cur.erase(cur.size() - 1);
+            if (!cur.empty()) lines.push_back(cur);
+            cur.clear();
+        }
+        else if ((unsigned char)c < 32 && c != '\t') return false;      // not text
+        else cur += c;
+    }
+    if (lines.size() < 3) return false;
+    const std::string& f = lines[0];
+    if (f.size() < 5 || strcasecmp(f.c_str() + f.size() - 4, ".mp3")) return false;
+    const int nBeats = atoi(lines[1].c_str());
+    if (nBeats < 1 || nBeats > 10000) return false;
+
+    m_Tempos.clear();
+    const char* s = lines[2].c_str();
+    while (*s)
+    {
+        char* e = 0;
+        double a = strtod(s, &e), fBeat = 0.0;
+        if (e == s) return false;
+        if (*e == ':') { fBeat = a; s = e + 1; a = strtod(s, &e); if (e == s) return false; }
+        if (!(a >= 1.0 && a <= 1000.0) || !(fBeat >= 0.0 && fBeat <= 10000.0)) return false;
+        LTDMTempo tp;
+        tp.m_nTime = (int)(fBeat * kLTDMPPQ + 0.5);
+        if (!m_Tempos.empty() && tp.m_nTime <= m_Tempos.back().m_nTime) return false;
+        tp.m_fBPM = a;
+        m_Tempos.push_back(tp);
+        s = e;
+        while (*s == ',' || *s == ' ' || *s == '\t') ++s;
+    }
+    if (m_Tempos.empty()) return false;
+
+    m_sName = m_sClip = f;
+    m_nRepeats = 0; m_nPlayStart = m_nLoopStart = m_nLoopEnd = 0;
+    m_nResolution = 0; m_nChordKey = 0;
+    m_nLength = nBeats * kLTDMPPQ;
+
+    // ⚠️ The stub does not say what a measure is, and MEASURE transitions need
+    // it. Told from the length instead: compared with the Windows originals'
+    // styles, this is right for 416 of 420 segments (the four are 28-beat
+    // transition pieces in 4/4, taken for 7/4).
+    LTDMTimeSigItem ts;
+    ts.m_nTime = 0;
+    ts.m_nGroup = 0xFFFFFFFFu;
+    ts.m_TimeSig.m_nBeatsPerMeasure = (uint8_t)((nBeats % 4 == 0 && nBeats != 28) ? 4 : nBeats % 7 == 0 ? 7
+                                              : nBeats % 3 == 0 ? 3 : nBeats % 2 == 0 ? 2 : 1);
+    m_TimeSigs.assign(1, ts);
     return true;
 }

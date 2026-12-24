@@ -1,6 +1,7 @@
 // NOLF1LauncherApp.swift -- the entry point. With `--selftest <game folder>`
 // it runs the self-test (SelfTest.swift) on the command line and exits instead
-// of opening a window.
+// of opening a window; `--import <destination folder> <disc, image or
+// installer>...` imports the game there (DiscImport.swift) the same way.
 
 import SwiftUI
 import AppKit
@@ -15,6 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NOLF1_RequestQuit()
         return .terminateCancel
     }
+
+    /// An import that was not finished leaves nothing behind.
+    func applicationWillTerminate(_ notification: Notification) {
+        DiskImage.detachAll()
+        DiscImport(destination: Paths.gameData).discard()
+    }
 }
 
 @main
@@ -26,6 +33,9 @@ struct NOLF1LauncherApp: App {
         if let i = args.firstIndex(of: "--selftest") {
             let folder = i + 1 < args.count ? args[i + 1] : ""
             exit(SelfTest.run(folder: folder))
+        }
+        if let i = args.firstIndex(of: "--import") {
+            exit(SelfTest.runImport(Array(args[(i + 1)...])))
         }
         // `--snapshot <out.png> [game folder] [advanced]`: the window rendered
         // into a picture, for checking the layout without opening it. The

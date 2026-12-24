@@ -11,6 +11,28 @@
 import Foundation
 
 enum SelfTest {
+    /// `--import <destination folder> <source>...`: the window's import.
+    static func runImport(_ args: [String]) -> Int32 {
+        guard args.count >= 2 else {
+            print("usage: NOLF1 --import <destination folder> <disc, disc image or installer>...")
+            return 2
+        }
+        let job = DiscImport(destination: URL(fileURLWithPath: args[0], isDirectory: true))
+        job.discard()
+        var last = ""
+        job.progress = { text, _ in if text != last { last = text; print(text) } }
+        do {
+            switch try job.add(args.dropFirst().map { URL(fileURLWithPath: $0) }) {
+            case .complete(let url): print("IMPORTED to \(url.path)"); return 0
+            case .needsOtherDisc(let text): print("INCOMPLETE: \(text)"); job.discard(); return 1
+            }
+        } catch {
+            print("PROBLEM: \(error.localizedDescription)")
+            job.discard()
+            return 1
+        }
+    }
+
     static func run(folder: String) -> Int32 {
         guard !folder.isEmpty else {
             print("usage: NOLF1 --selftest <game folder>")

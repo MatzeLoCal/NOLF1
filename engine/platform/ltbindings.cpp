@@ -465,7 +465,9 @@ int LTBind_LoadConfig(const char* pPath)
 
     while (from <= all.size())
     {
-        size_t end = all.find('\n', from);
+        // The Mac release's autoexec.cfg ends its lines with a bare CR. (An
+        // empty line, as between the CR and LF of a CRLF, is skipped below.)
+        size_t end = all.find_first_of("\r\n", from);
         if (end == std::string::npos) end = all.size();
 
         std::string line = all.substr(from, end - from);

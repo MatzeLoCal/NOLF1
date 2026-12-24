@@ -20,9 +20,11 @@
 #ifndef __LT_AUDIO_H__
 #define __LT_AUDIO_H__
 
+#include <memory>
 #include <vector>
 
 class CLTMixer;
+struct LTDMClipStream;
 
 // Opens the default output device and starts pulling from pMixer. The mixer
 // must outlive the device. Safe to call twice.
@@ -39,5 +41,11 @@ const char* LTAudio_LastError();
 bool LTAudio_DecodeMP3(const void* pData, unsigned int nSize,
                        std::vector<short>& outSamples,
                        unsigned int& outRate, unsigned int& outChannels);
+
+// The Mac release's music (ltdmperf.h): an MP3 decoded piece by piece, as it
+// plays, in stereo float at nRate. Null if it is not an MP3. The file stays
+// compressed in memory -- nothing is converted or written.
+LTDMClipStream* LTAudio_OpenClip(const std::shared_ptr<const std::vector<unsigned char> >& pData,
+                                 unsigned int nRate);
 
 #endif // __LT_AUDIO_H__
