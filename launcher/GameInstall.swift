@@ -3,11 +3,13 @@
 // colon-separated list of directories holding startup.txt and the .rez
 // archives (engine: skeleton_host.cpp, CLTFileMgr::InitFromGameDirs).
 //
-// Two layouts are known:
+// Three layouts are known:
 //   * an INSTALLED game (Windows install folder copied over): everything in
 //     one directory;
 //   * the GOTY DISCS copied over: startup.txt and autoexec.cfg in
-//     disc2/Game, the archives spread over disc1/Data and disc2/Data.
+//     disc2/Game, the archives spread over disc1/Data and disc2/Data;
+//   * the MAC RELEASE, as DiscImport.swift lays it out: one NOLF.REZ that has
+//     the other two archives merged in, and a loose "nolf" folder.
 // The Retail discs carry no startup.txt at all (the Windows installer wrote
 // it), so when none is found the standard list is written into Application
 // Support and handed to the engine first.
@@ -74,7 +76,7 @@ struct GameInstall {
         visit(root, 0)
 
         guard !dataDirs.isEmpty else {
-            gi.problems.append("No game data in this folder: no .rez archives were found. Choose the folder your No One Lives Forever installation (or the copied game discs) lives in.")
+            gi.problems.append("No game data in this folder: no .rez archives were found. Choose the folder your No One Lives Forever installation lives in, or import the game discs.")
             return gi
         }
 
@@ -124,7 +126,10 @@ struct GameInstall {
         if !has("nolf.rez") {
             gi.problems.append("NOLF.REZ, the main game archive, was not found.")
         }
-        if !has("nolf2.rez") {
+        // The Mac release is the Game of the Year edition in a single archive.
+        let merged = !has("nolfgoty.rez")
+            && (gi.trees.first { $0.name.lowercased() == "nolf.rez" }?.found.map(Self.holdsGameOfTheYear) ?? false)
+        if !has("nolf2.rez") && !merged {
             gi.problems.append("NOLF2.REZ was not found. If you copied the game discs, copy BOTH discs into this folder.")
         }
         if autoexec == nil {
@@ -133,7 +138,7 @@ struct GameInstall {
         // ⚠️ Measured 2026-10-18: the Retail discs (no patch, no GOTY archive)
         // mount and then crash before the first level -- this port's game code
         // is the Game of the Year release, and it needs that data.
-        if !has("nolfgoty.rez") {
+        if !has("nolfgoty.rez") && !merged {
             gi.problems.append("This is not the Game of the Year edition (NOLFGOTY.REZ was not found). The macOS port needs the Game of the Year data; the original release's data makes the game crash.")
         }
         // The engine's limits: ':' separates directories, 16 of them, 2047 characters.
@@ -144,6 +149,12 @@ struct GameInstall {
             gi.problems.append("The game data is spread over too many folders. Choose the installation folder itself rather than a folder above it.")
         }
         return gi
+    }
+
+    /// Does this archive have the Game of the Year edition's extra mission in
+    /// it? The Windows discs' NOLF.REZ does not; the Mac release's does.
+    static func holdsGameOfTheYear(_ rez: URL) -> Bool {
+        RezArchive.names(in: rez, directory: ["WORLDS", "GOTY"]).isSuperset(of: (1...4).map { "M16S0\($0).DAT" })
     }
 
     /// `dir` as a path below `root`, for messages.

@@ -24,6 +24,12 @@
 //     mode; the mute track silences or remaps PChannels; curves become
 //     controllers.
 //
+// The MAC RELEASE's segments are recordings (LTDMSegment::m_sClip): the clock,
+// the states and the boundaries are the same, and instead of notes the state
+// plays its MP3, decoded as it goes. It rings out past the segment's end as
+// notes do -- the recordings carry about 0.3 s for that -- and is faded where a
+// new primary cuts it.
+//
 // ⚠️ ONE LOCK guards everything, and the music manager uses the SAME lock:
 // the game thread (manager -> performance) and the music thread (Render ->
 // notification -> manager) would otherwise take two locks in opposite orders.
@@ -39,13 +45,25 @@
 #include "ltdmsynth.h"
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
+// A recording being decoded (ltaudio.mm; the tests supply their own).
+struct LTDMClipStream
+{
+    virtual ~LTDMClipStream() {}
+    // Up to nFrames of interleaved stereo; fewer = the end.
+    virtual unsigned int Read(float* pLR, unsigned int nFrames) = 0;
+};
+
 class CLTDMPerformance
 {
 public:
+    // Opens an MP3 for decoding at nRate. Runs on the music thread.
+    typedef LTDMClipStream* (*OpenClipFn)(const std::shared_ptr<const std::vector<unsigned char> >& pData,
+                                          unsigned int nRate);
     // Reads a music file ("Music\Ambush\" + name) into bytes.
     typedef bool (*ReadFn)(const char* pPath, std::vector<unsigned char>& out, void* pUser);
     // A segment state started / is about to end / ended. Called from Render
@@ -64,6 +82,7 @@ public:
     void    SetReader(ReadFn fn, void* pUser)   { m_pfnRead = fn; m_pReadUser = pUser; }
     void    SetDirectory(const std::string& s)  { m_sDir = s; }
     void    SetNotify(NotifyFn fn, void* pUser) { m_pfnNotify = fn; m_pNotifyUser = pUser; }
+    void    SetClipOpener(OpenClipFn fn)        { m_pfnOpenClip = fn; }
     // The GM set for band instruments that name no collection and match no
     // downloaded one (Apple's gs_instruments.dls). "" = none.
     void    SetGMPath(const std::string& s)     { m_sGMPath = s; }
@@ -105,6 +124,7 @@ public:
     double  Tick() const                { return m_fTick; }
     double  Tempo() const               { return m_fTempo; }
     size_t  PendingEvents() const       { return m_Events.size(); }
+    size_t  SoundingClips() const       { return m_Clips.size(); }
     struct Stats
     {
         unsigned int m_nNotes;          // NoteOns dispatched
@@ -115,6 +135,8 @@ public:
         unsigned int m_nGMHits;         // ... resolved through the GM set
         unsigned int m_nGMDefaults;     // PChannels no band set: the GM power-on instrument
         unsigned int m_nMinNote, m_nMaxNote;
+        unsigned int m_nClips;          // recordings started
+        unsigned int m_nClipsFailed;    // ... that would not decode
     };
     const Stats& GetStats() const       { return m_Stats; }
     // Per-PChannel note ranges vs the instrument's region range (dmrender).
@@ -127,7 +149,8 @@ private:
         double          m_fTick;
         int             m_nOrder;       // at one tick: tempo, band, off, cc, on, stop, end
         unsigned int    m_nSeq;
-        enum Kind { kTempo, kBand, kNoteOff, kCC, kBend, kNoteOn, kStopTag, kEnd } m_eKind;
+        enum Kind { kTempo, kBand, kNoteOff, kCC, kBend, kNoteOn, kStopTag, kEnd,
+                    kClipStart, kClipStop } m_eKind;
         unsigned int    m_nTag;         // the segment state
         uint32_t        m_nPChannel;
         int             m_nA, m_nB;     // note/velocity, cc/value, bend
@@ -152,6 +175,15 @@ private:
         double              m_fStart, m_fEnd;
         LTDMTimeSig         m_TimeSig;  // for boundaries inside it
         bool                m_bStartSent, m_bAlmostSent;
+    };
+
+    // A recording that is sounding. It outlives its state by its ring-out.
+    struct Clip
+    {
+        unsigned int                    m_nTag;
+        std::shared_ptr<LTDMClipStream> m_pStream;
+        int                             m_nLeft;        // frames until silent, -1 = to its end
+        int                             m_nFade;        // the last of those fade out
     };
 
     // One played instance of a pattern: the variation per part reference.
@@ -180,6 +212,9 @@ private:
     bool        MuteAt(const LTDMSegment* pSeg, int nSegTime, uint32_t& nPChannel, uint32_t nGroup) const;
     void        Dispatch(const Event& e);
     void        ApplyBand(const LTDMBand& b);
+    void        StartClip(unsigned int nTag);
+    void        LimitClip(unsigned int nTag, double fSeconds, double fFade);
+    void        RenderClips(float* pLR, unsigned int nFrames);
     bool        Resolve(const LTDMBandInstrument& bi, const LTDLSInstrument*& pInst,
                         const CLTDLSCollection*& pColl);
     bool        ReadFile(const std::string& sName, std::vector<unsigned char>& out);
@@ -193,6 +228,7 @@ private:
     void*                               m_pReadUser;
     std::string                         m_sDir;
     std::string                         m_sGMPath;
+    OpenClipFn                          m_pfnOpenClip;
     NotifyFn                            m_pfnNotify;
     void*                               m_pNotifyUser;
 
@@ -210,6 +246,9 @@ private:
     std::vector<Event>                  m_Events;       // a heap, earliest on top
     unsigned int                        m_nSeq;
     std::vector<State>                  m_States;
+    std::vector<Clip>                   m_Clips;
+    std::vector<float>                  m_ClipBuf;
+    float                               m_fClipGain;    // 0 while paused, ramped
     unsigned int                        m_nNextId;
     double                              m_fTick;
     double                              m_fTempo;

@@ -16,6 +16,7 @@ struct ContentView: View {
     @AppStorage("bounce") private var bounce = true
 
     @StateObject private var runner = GameRunner()
+    @StateObject private var importer = DiscImporter()
     @State private var install: GameInstall?
     @State private var showAdvanced: Bool
 
@@ -85,14 +86,17 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Game data").font(.headline)
             HStack {
-                Text(gamePath.isEmpty ? "No folder chosen" : gamePath)
+                Text(gamePath.isEmpty ? "No folder chosen" : gamePath == Paths.gameData.path ? "Imported from disc" : gamePath)
                     .lineLimit(1).truncationMode(.middle)
                     .foregroundStyle(gamePath.isEmpty ? .secondary : .primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Choose…", action: chooseFolder)
+                Button("Choose…", action: chooseFolder).disabled(importer.working || runner.isRunning)
+                Button("Import disc…", action: chooseDiscs).disabled(importer.working || runner.isRunning)
             }
-            if gamePath.isEmpty {
-                Text("Point to the folder of your No One Lives Forever installation, or to a folder holding the copied game discs. The game data is not part of this app.")
+            if importer.state != .idle {
+                importStatus
+            } else if gamePath.isEmpty {
+                Text("Choose the folder of your No One Lives Forever installation, or import the game from its discs or disc images. The game data is not part of this app.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if let gi = install {
                 if gi.usable {
@@ -102,6 +106,29 @@ struct ContentView: View {
                     ForEach(gi.problems, id: \.self) { Label($0, systemImage: "xmark.octagon.fill").foregroundStyle(.red) }
                 }
             }
+        }
+        .fixedSize(horizontal: false, vertical: true)       // no text cut short
+    }
+
+    @ViewBuilder
+    private var importStatus: some View {
+        switch importer.state {
+        case .idle:
+            EmptyView()
+        case .working(let text, let part):
+            HStack {
+                ProgressView(value: part) { Text(text).font(.callout).lineLimit(1).truncationMode(.middle) }
+                Button("Cancel") { importer.cancel() }
+            }
+        case .needsOtherDisc(let text):
+            Label(text, systemImage: "opticaldisc").foregroundStyle(.orange)
+            HStack {
+                Button("Choose the other disc…", action: chooseDiscs)
+                Button("Cancel") { importer.cancel() }
+            }
+        case .failed(let why):
+            Label(why, systemImage: "xmark.octagon.fill").foregroundStyle(.red)
+            Button("OK") { importer.cancel() }
         }
     }
 
@@ -116,7 +143,7 @@ struct ContentView: View {
             .controlSize(.large)
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
-            .disabled(runner.isRunning || !(install?.usable ?? false))
+            .disabled(runner.isRunning || importer.working || !(install?.usable ?? false))
             if runner.isRunning {
                 Button("Quit game", role: .destructive) { runner.stop() }
             }
@@ -242,6 +269,20 @@ struct ContentView: View {
         panel.prompt = "Use this folder"
         panel.message = "Choose your No One Lives Forever folder"
         if panel.runModal() == .OK, let url = panel.url { gamePath = url.path }
+    }
+
+    private func chooseDiscs() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Import"
+        panel.message = "Choose the game disc, or a disc image (ISO). If the game came on two discs, you can choose both at once."
+        guard panel.runModal() == .OK else { return }
+        importer.add(panel.urls) { folder in
+            gamePath = folder.path
+            rescan()        // the path is the same after a second import
+        }
     }
 
     private func play() {

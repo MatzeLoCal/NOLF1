@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,6 +144,7 @@ namespace
 CLTDMMusicMgr::CLTDMMusicMgr()
     : m_Perf(44100), m_bInitialized(false), m_bLevelInitialized(false),
       m_nNumIntensities(0), m_nInitialIntensity(0), m_nInitialVolume(0), m_nVolumeOffset(0),
+      m_bRecordings(false),
       m_nCurIntensity(0), m_nPrevIntensity(0), m_nPaused(0), m_nLast(-1),
       m_bRun(false), m_bPulling(false), m_pfnActive(0), m_nWrite(0), m_nRead(0)
 {
@@ -374,6 +376,10 @@ LTRESULT CLTDMMusicMgr::InitLevel(const char* sWorkingDirectory, const char* sCo
         }
     }
 
+    m_bRecordings = false;
+    for (size_t i = 0; i < m_Segments.size(); ++i)
+        if (m_Segments[i]->m_pSeg && m_Segments[i]->m_pSeg->m_pClip) m_bRecordings = true;
+
     m_bLevelInitialized = true;
     SetVolume(m_nInitialVolume);
     m_nLast = -1;
@@ -463,8 +469,24 @@ LTRESULT CLTDMMusicMgr::UnPause()
 LTRESULT CLTDMMusicMgr::SetVolume(const long nVolume)
 {
     if (!m_bInitialized || !m_bLevelInitialized) return LT_ERROR;
-    // GUID_PerfMasterVolume: hundredths of a dB, DirectMusic's range.
     long v = nVolume + m_nVolumeOffset;
+    if (m_bRecordings)
+    {
+        // ⚠️ THE MAC RELEASE'S VOLUME IS NOT IN DECIBELS. The same numbers (the
+        // slider's -5000..5000) are a position there: its engine takes
+        // (v + 5000) / 100 as a percentage and squares it, so nothing is ever
+        // amplified (read out of the disc's LithTech, the Mac OS X path:
+        // CLTDirectMusicMgr::SetVolume, HCDirectMusicSegment::SetVolume,
+        // hsRecalcVolumeTable). Its autoexec.cfg starts at 2500 = 75% = -5 dB;
+        // read as decibels that is +25, ten times full scale and all clipping.
+        double f = (v + 5000) / 10000.0;
+        f = f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f);
+        const float fDB = f > 0.0 ? (float)(40.0 * log10(f)) : -200.0f;
+        m_Perf.SetVolumeDB(fDB);
+        if (LTDMLog()) fprintf(stderr, "[LTDM] SetVolume %ld -> %.2f dB (recordings: %.0f%%)\n", nVolume, fDB, f * 100.0);
+        return LT_OK;
+    }
+    // GUID_PerfMasterVolume: hundredths of a dB, DirectMusic's range.
     if (v > 2000) v = 2000;
     if (v < -10000) v = -10000;
     m_Perf.SetVolumeDB(v <= -10000 ? -200.0f : v / 100.0f);

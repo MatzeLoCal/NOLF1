@@ -126,6 +126,7 @@ private:
     bool                                m_bInitialized, m_bLevelInitialized;
     int                                 m_nNumIntensities, m_nInitialIntensity;
     long                                m_nInitialVolume, m_nVolumeOffset;
+    bool                                m_bRecordings;      // the Mac release's music: its volume scale
     int                                 m_nCurIntensity, m_nPrevIntensity;
     int                                 m_nPaused;
     std::vector<Intensity>              m_Intensities;      // [0] unused

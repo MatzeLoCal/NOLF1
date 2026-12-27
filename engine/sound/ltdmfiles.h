@@ -38,6 +38,7 @@
 #ifndef __LTDMFILES_H__
 #define __LTDMFILES_H__
 
+#include <memory>
 #include <string>
 #include <vector>
 #include <stdint.h>
@@ -200,7 +201,22 @@ struct LTDMSegment
     uint32_t    m_nChordKey;            // crdh: root << 24 | scale; 0 = none
     std::vector<LTDMSeqNote>     m_Seq;
 
+    // ⚠️ THE MAC RELEASE HAS NO DIRECTMUSIC DATA. Its .sgt is a few lines of
+    // text -- a recording, the length in beats, the tempo map -- and the
+    // recording is an MP3 of the segment as DirectMusic played it:
+    //
+    //     Amb2Drive.mp3
+    //     16
+    //     128,8:132,10:136,12:138,14:140      (beat:bpm; the first from beat 0)
+    //
+    // LoadStub fills length, tempos and time signature from that, so the
+    // control file's intensities, transitions and boundaries work on it as on
+    // any segment; the notes come from the recording. "" = a real segment.
+    std::string m_sClip;
+    std::shared_ptr<const std::vector<unsigned char> > m_pClip;     // the MP3, undecoded
+
     bool        Load(const unsigned char* p, size_t n);
+    bool        LoadStub(const unsigned char* p, size_t n);
 };
 
 #endif // __LTDMFILES_H__

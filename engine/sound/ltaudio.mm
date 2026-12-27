@@ -10,6 +10,7 @@
 
 #include "ltaudio.h"
 #include "ltmixer.h"
+#include "ltdmperf.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -204,4 +205,82 @@ bool LTAudio_DecodeMP3(const void* pData, unsigned int nSize,
     outRate     = (unsigned int)src.mSampleRate;
     outChannels = (unsigned int)nCh;
     return true;
+}
+
+
+// ----------------------------------------------------------------------- //
+// The Mac release's music.
+// ----------------------------------------------------------------------- //
+
+namespace
+{
+    struct Mp3Stream : public LTDMClipStream
+    {
+        std::shared_ptr<const std::vector<unsigned char> > m_pData;
+        MemFile             m_File;         // AudioToolbox reads through this
+        AudioFileID         m_Af;
+        ExtAudioFileRef     m_Ext;
+        UInt32              m_nCh;
+
+        Mp3Stream() : m_Af(0), m_Ext(0), m_nCh(2) { m_File.m_p = 0; m_File.m_n = 0; }
+        virtual ~Mp3Stream()
+        {
+            if (m_Ext) ExtAudioFileDispose(m_Ext);
+            if (m_Af)  AudioFileClose(m_Af);
+        }
+
+        bool Open(const std::shared_ptr<const std::vector<unsigned char> >& pData, unsigned int nRate)
+        {
+            if (!pData || pData->size() < 4 || !nRate) return false;
+            m_pData = pData;
+            m_File.m_p = &(*pData)[0];
+            m_File.m_n = (SInt64)pData->size();
+            if (AudioFileOpenWithCallbacks(&m_File, &MemRead, 0, &MemSize, 0, kAudioFileMP3Type, &m_Af) != noErr) return false;
+            if (ExtAudioFileWrapAudioFileID(m_Af, false, &m_Ext) != noErr) return false;
+
+            AudioStreamBasicDescription src;
+            UInt32 n = sizeof(src);
+            if (ExtAudioFileGetProperty(m_Ext, kExtAudioFileProperty_FileDataFormat, &n, &src) != noErr) return false;
+            m_nCh = src.mChannelsPerFrame == 1 ? 1 : 2;
+
+            AudioStreamBasicDescription dst;
+            memset(&dst, 0, sizeof(dst));
+            dst.mSampleRate       = nRate;
+            dst.mFormatID         = kAudioFormatLinearPCM;
+            dst.mFormatFlags      = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+            dst.mChannelsPerFrame = m_nCh;
+            dst.mBitsPerChannel   = 32;
+            dst.mFramesPerPacket  = 1;
+            dst.mBytesPerFrame    = m_nCh * 4;
+            dst.mBytesPerPacket   = dst.mBytesPerFrame;
+            return ExtAudioFileSetProperty(m_Ext, kExtAudioFileProperty_ClientDataFormat, sizeof(dst), &dst) == noErr;
+        }
+
+        virtual unsigned int Read(float* pLR, unsigned int nFrames)
+        {
+            unsigned int nDone = 0;
+            while (nDone < nFrames)
+            {
+                AudioBufferList abl;
+                abl.mNumberBuffers = 1;
+                abl.mBuffers[0].mNumberChannels = m_nCh;
+                abl.mBuffers[0].mDataByteSize   = (nFrames - nDone) * m_nCh * 4;
+                abl.mBuffers[0].mData           = pLR + (size_t)nDone * m_nCh;
+                UInt32 n = nFrames - nDone;
+                if (ExtAudioFileRead(m_Ext, &n, &abl) != noErr || !n) break;
+                nDone += n;
+            }
+            if (m_nCh == 1) for (unsigned int i = nDone; i-- > 0; ) pLR[i * 2] = pLR[i * 2 + 1] = pLR[i];
+            return nDone;
+        }
+    };
+}
+
+
+LTDMClipStream* LTAudio_OpenClip(const std::shared_ptr<const std::vector<unsigned char> >& pData, unsigned int nRate)
+{
+    Mp3Stream* p = new Mp3Stream;
+    if (p->Open(pData, nRate)) return p;
+    delete p;
+    return 0;
 }
